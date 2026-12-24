@@ -12,7 +12,43 @@
     <link rel="stylesheet" href="/css/style.css">
   </head>
   <body>
-    <div class="app-shell">
+    <main id="auth-screen" class="auth-screen">
+      <section class="auth-card" aria-labelledby="auth-title">
+        <a class="brand auth-brand" href="/" aria-label="NutrIA, inicio">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <span>Nutr<span>IA</span></span>
+        </a>
+        <p class="eyebrow">TU ESPACIO DE BIENESTAR</p>
+        <h1 id="auth-title">Qué bueno tenerte aquí</h1>
+        <p class="page-subtitle">Inicia sesión o crea una cuenta para comenzar.</p>
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+        <form id="login-form" class="form-stack auth-form">
+          <label>Nombre de usuario
+            <input name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+">
+          </label>
+          <label>Contraseña
+            <input name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
+          </label>
+          <button class="button button-primary button-full" type="submit">Iniciar sesión</button>
+        </form>
+        <form id="register-form" class="form-stack auth-form" hidden>
+          <label>Nombre de usuario
+            <input name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+">
+          </label>
+          <label>Contraseña (mínimo 12 caracteres)
+            <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+          </label>
+          <button class="button button-primary button-full" type="submit">Crear cuenta</button>
+        </form>
+        <p class="auth-switch-copy">
+          <span id="login-switch-copy">¿Todavía no tienes cuenta?</span>
+          <button id="show-register" class="text-button" type="button">Crear una cuenta</button>
+          <button id="show-login" class="text-button" type="button" hidden>Ya tengo cuenta</button>
+        </p>
+      </section>
+    </main>
+
+    <div class="app-shell" hidden>
       <aside class="sidebar" aria-label="Navegación principal">
         <a class="brand" href="#" data-view-link="dashboard" aria-label="NutrIA, inicio">
           <span class="brand-mark" aria-hidden="true">N</span>
@@ -36,6 +72,9 @@
             <span class="nav-icon" aria-hidden="true">✳</span><span>Consejos IA</span>
             <span class="nav-badge">IA</span>
           </button>
+          <button id="admin-nav-link" class="nav-link" type="button" data-view-link="admin" hidden>
+            <span class="nav-icon" aria-hidden="true">♙</span><span>Administración</span>
+          </button>
         </nav>
         <div class="sidebar-bottom">
           <div class="privacy-note">
@@ -56,11 +95,14 @@
             <span>Nutr<span>IA</span></span>
           </div>
           <p id="today-label" class="today-label"></p>
-          <button class="top-profile" type="button" data-view-link="progress">
-            <span class="avatar avatar-small" aria-hidden="true">N</span>
-            <span id="top-name">Mi perfil</span>
-            <span class="chevron" aria-hidden="true">⌄</span>
-          </button>
+          <div class="topbar-account">
+            <button class="top-profile" type="button" data-view-link="progress">
+              <span class="avatar avatar-small" aria-hidden="true">N</span>
+              <span id="top-name">Mi perfil</span>
+              <span class="chevron" aria-hidden="true">⌄</span>
+            </button>
+            <button id="logout-button" class="logout-button" type="button">Salir</button>
+          </div>
         </header>
 
         <div id="app-message" class="app-message" role="status" aria-live="polite"></div>
@@ -300,6 +342,31 @@
             <p class="disclaimer-inline">Información general; no sustituye la orientación de un profesional de salud.</p>
           </article>
           <div class="safety-note"><strong>Un recordatorio amable:</strong> NutrIA ofrece ideas generales de bienestar, no diagnósticos ni tratamientos. Las necesidades de cada persona son distintas.</div>
+        </section>
+
+        <section class="page-view" id="view-admin" aria-labelledby="admin-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">GESTIÓN DE CUENTAS</p><h1 id="admin-title">Administración</h1>
+            <p class="page-subtitle">Consulta nombres de usuario y actividad de acceso. Nunca se muestran contraseñas.</p>
+          </div>
+          <article class="panel admin-panel">
+            <div class="panel-heading">
+              <div><h2>Usuarios registrados</h2><p class="muted">Fecha de registro e inicios de sesión.</p></div>
+            </div>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead><tr><th>Usuario</th><th>Registro</th><th>Último acceso</th><th>Inicios de sesión</th></tr></thead>
+                <tbody id="admin-users"></tbody>
+              </table>
+              <p id="admin-users-empty" class="empty-state" hidden>No hay usuarios registrados.</p>
+            </div>
+          </article>
+          <article class="panel admin-panel">
+            <div class="panel-heading">
+              <div><h2>Actividad reciente</h2><p class="muted">Hasta los últimos 100 inicios de sesión.</p></div>
+            </div>
+            <div id="admin-logins" class="item-list empty-state">Aún no hay inicios de sesión registrados.</div>
+          </article>
         </section>
 
         <footer class="app-footer"><span>NutrIA</span><span>Tu bienestar, a tu ritmo.</span></footer>

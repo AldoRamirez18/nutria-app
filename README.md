@@ -1,16 +1,12 @@
 # NutrIA
 
 Aplicación web en español para registrar comidas, llevar un inventario sencillo
-de alimentos y observar el progreso de peso e IMC. Incluye sugerencias opcionales
-con Google Gemini.
+de alimentos y observar el progreso de peso e IMC. Incluye cuentas individuales,
+un panel administrativo y sugerencias opcionales con Google Gemini.
 
-## Requisitos
+## Inicio local
 
-- Python 3.10 o posterior.
-- Una clave de Google Gemini solo si quieres activar los consejos de IA.
-- Una clave gratuita de USDA FoodData Central para buscar y calcular los nutrientes de las comidas.
-
-## Inicio rápido
+Requisitos: Python 3.10 o posterior.
 
 Desde la carpeta del proyecto, en PowerShell:
 
@@ -19,84 +15,96 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 py -m pip install -r backend\requirements.txt
 Copy-Item .env.example .env
+```
+
+Edita `.env` y define `ADMIN_PASSWORD` con una contraseña segura de al menos 12
+caracteres. El nombre de administrador predeterminado es `admin`; puedes
+cambiarlo con `ADMIN_USERNAME`. No se incluye una contraseña inicial en el
+código. Inicia NutrIA:
+
+```powershell
 py -m uvicorn backend.main:app --reload
 ```
 
-Abre <http://127.0.0.1:8000>. La API interactiva está en
-<http://127.0.0.1:8000/docs>. La primera ejecución crea `database/nutria.db`
-automáticamente y prepara las tablas desde [database/schema.sql](database/schema.sql).
-Para usar la búsqueda nutricional, añade `USDA_FDC_API_KEY` a `.env`; la sección
-siguiente explica cómo obtenerla.
+Abre <http://127.0.0.1:8000>. En el primer inicio se crean las tablas y la
+cuenta de administración. Sin `ADMIN_PASSWORD`, el modo local permite crear
+cuentas normales, pero no crea un administrador. La API interactiva está en
+<http://127.0.0.1:8000/docs>.
 
-## Activar sugerencias de IA
+Si actualizas una instalación SQLite anterior que tenga el perfil único, define
+`ADMIN_PASSWORD` antes de iniciar esta versión: los registros existentes se
+asignan al administrador durante la migración.
 
-Agrega tu clave de Google AI Studio al archivo `.env`:
+Las contraseñas se almacenan como hashes Argon2id. Cada sesión usa una cookie
+`HttpOnly`, `SameSite=Strict`, válida por siete días y revocable al cerrar
+sesión. Las comidas, el perfil, los pesajes y la despensa quedan asociados a la
+cuenta que inició sesión.
 
-```dotenv
-GEMINI_API_KEY=tu_clave_de_api
-GEMINI_MODEL=gemini-2.5-flash
+## Despliegue en Render
+
+El proyecto incluye un [Dockerfile](Dockerfile) para Render u otro proveedor que
+admita contenedores. Para publicarlo en Render:
+
+1. Sube el código a un repositorio de GitHub y crea una base de datos PostgreSQL
+   administrada en Render.
+2. Crea un **Web Service** conectado al repositorio y selecciona el entorno
+   **Docker**. Render detectará el [Dockerfile](Dockerfile) en la raíz.
+3. En las variables del servicio, configura:
+   - `APP_ENV=production`
+   - `DATABASE_URL`: URL interna de la base de datos PostgreSQL de Render.
+   - `ADMIN_USERNAME=admin` (o el nombre que prefieras).
+   - `ADMIN_PASSWORD`: usa **Generate** en Render para crear un secreto largo;
+     no lo pongas en GitHub ni lo compartas por chat.
+   - `USDA_FDC_API_KEY`: clave gratuita de USDA, necesaria para buscar comidas.
+   - `GEMINI_API_KEY`: opcional, solo para activar los consejos con IA.
+4. Define `/api/health` como ruta de comprobación de salud y despliega.
+
+La primera ejecución crea el esquema en PostgreSQL y registra el usuario
+administrador. Para acceder al panel, inicia sesión con `ADMIN_USERNAME` y el
+secreto `ADMIN_PASSWORD` que configuraste en Render. NutrIA nunca devuelve ni
+muestra la contraseña; el panel presenta nombres de usuario, fecha de registro,
+último acceso, cantidad de inicios y hasta 100 eventos recientes de inicio de
+sesión.
+
+No despliegues con SQLite: el archivo local es adecuado para desarrollo, pero
+no ofrece persistencia fiable entre instancias o reinicios del contenedor.
+Configura `DATABASE_URL` con PostgreSQL antes de abrir el servicio al público.
+El esquema PostgreSQL de referencia está en
+[database/schema.sql](database/schema.sql); la aplicación crea las tablas al
+iniciarse. Recomiendo **DBeaver Community** para administrar PostgreSQL; usa la
+URL externa y las credenciales de la base administrada y limita el acceso por
+IP; la URL interna de Render solo es accesible desde sus servicios.
+
+## Variables de entorno
+
+Consulta [.env.example](.env.example). Las claves de USDA y Gemini se mantienen
+en el servidor y no se envían al navegador. En producción, Render debe
+proporcionar `DATABASE_URL`, `ADMIN_PASSWORD` y `APP_ENV=production`; la cookie
+de sesión se marca `Secure` automáticamente.
+
+Solicita la clave gratuita de USDA en
+[FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html). Para activar
+los consejos, agrega `GEMINI_API_KEY` y opcionalmente `GEMINI_MODEL`.
+
+## Funciones y API
+
+- Registro, inicio y cierre de sesión.
+- Perfil, comidas, despensa y pesajes aislados por usuario.
+- Búsqueda en USDA FoodData Central y cálculo de nutrientes según gramos.
+- Resumen, IMC y progreso de peso por cuenta.
+- Consejos opcionales de Gemini, usando únicamente los datos de la cuenta actual.
+- Panel de administración protegido por rol (`GET /api/admin/users`).
+- `GET /api/health`: estado de la API y de la conexión a base de datos.
+
+La base de datos registra eventos de creación de cuenta e inicio de sesión, no
+contraseñas. Las búsquedas nutricionales son estimaciones basadas en USDA; una
+receta, marca o método de cocción distinto puede cambiar los valores. El IMC es
+una referencia general para adultos, no un diagnóstico. Las sugerencias de IA
+son informativas y no sustituyen orientación profesional.
+
+## Pruebas
+
+```powershell
+py -m unittest backend.test_nutrition
+node --check frontend\js\app.js
 ```
-
-Reinicia el servidor después de cambiar el archivo. La clave se mantiene en el
-servidor y no se envía al navegador. Al pedir sugerencias, NutrIA envía a Gemini
-la estatura, historial reciente de peso, resumen nutricional del día y nombres
-y cantidades de los alimentos disponibles; no envía el nombre del perfil. Sin
-clave, el resto de la aplicación funciona y la sección IA explica que falta
-configurarla.
-
-## Búsqueda y cálculo nutricional de comidas
-
-En **Mis comidas**, busca un ingrediente o producto, selecciona el resultado
-correcto e indica el peso de tu porción en gramos. NutrIA consulta USDA FoodData
-Central y calcula kcal, proteína, carbohidratos y grasas escalando sus valores
-por 100 g. El cálculo se realiza en el servidor y guarda el alimento, su ID de
-USDA y los nutrientes calculados.
-
-Solicita una clave gratuita en
-[USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html) y agrégala
-a `.env`:
-
-```dotenv
-USDA_FDC_API_KEY=tu_clave_de_usda
-```
-
-Reinicia el servidor después de guardarla. La clave nunca se envía al navegador.
-La búsqueda incluye alimentos genéricos y productos de marca cuando están
-disponibles; los datos se atribuyen a
-[USDA FoodData Central](https://fdc.nal.usda.gov/). Los resultados son
-estimaciones: el peso en gramos debe ser correcto y una receta, marca o método
-de cocción distinto puede cambiar los nutrientes. Si no hay datos completos,
-NutrIA no inventa valores y pide probar otra búsqueda.
-
-## Datos y administrador de base de datos
-
-La versión inicial usa SQLite, que no requiere instalar un servidor y guarda sus
-datos localmente en `database/nutria.db`. Recomiendo **DBeaver Community** para
-administrar la base: es gratuito, multiplataforma y permite abrir ese archivo
-SQLite. Crea una conexión SQLite en DBeaver y selecciona `database/nutria.db`.
-Si el archivo aún no existe, inicia la aplicación una vez.
-
-SQLite está pensado para esta versión local/de demostración. Antes de publicar
-la aplicación para varios usuarios, agrega autenticación y migra a PostgreSQL
-con migraciones versionadas; el esquema SQL adjunto corresponde a SQLite.
-
-## API principal
-
-- `GET /api/dashboard`: resumen del día, IMC, peso reciente y despensa.
-- `GET|PUT /api/profile`: consulta o actualiza nombre y estatura.
-- `GET|POST /api/weights`: consulta o registra peso (kg y fecha).
-- `GET|POST|DELETE /api/pantry`: consulta, agrega o elimina ingredientes.
-  El alta acepta gramos (`g`) o kilogramos (`kg`) y almacena gramos.
-- `GET /api/foods/search?q=...`: busca alimentos en USDA.
-- `GET|POST /api/meals`: consulta comidas o registra un `fdc_id` y una porción
-  en gramos; el servidor obtiene y calcula los nutrientes.
-- `POST /api/advice`: solicita sugerencias a Gemini.
-- `GET /api/health`: comprobación básica de disponibilidad.
-
-## Alcance y salud
-
-Es un prototipo local de un solo perfil y todavía no tiene inicio de sesión.
-Las calorías/macronutrientes son los datos que registra el usuario; NutrIA no
-los verifica. El IMC es una referencia general para adultos, no un diagnóstico
-ni una medida completa de salud. Las sugerencias de IA son informativas y no
-sustituyen orientación profesional.

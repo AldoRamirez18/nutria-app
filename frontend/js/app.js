@@ -1,6 +1,7 @@
 const messageBox = document.querySelector("#app-message");
 let messageTimer;
 let selectedFood = null;
+let currentUser = null;
 
 function showMessage(message, success = false) {
   messageBox.textContent = message;
@@ -22,7 +23,9 @@ async function api(path, options = {}) {
   const data = await response.json();
   if (!response.ok) {
     const detail = typeof data.detail === "string" ? data.detail : "Ocurrió un error.";
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -46,7 +49,12 @@ function localDateString(date = new Date()) {
   return offsetDate.toISOString().slice(0, 10);
 }
 
+function localDayQuery() {
+  return `day=${localDateString()}&utc_offset_minutes=${new Date().getTimezoneOffset()}`;
+}
+
 function setView(viewName) {
+  if (viewName === "admin" && currentUser?.role !== "admin") return;
   document.querySelectorAll(".page-view").forEach((view) => {
     const active = view.id === `view-${viewName}`;
     view.hidden = !active;
@@ -288,12 +296,12 @@ function renderDashboard(data) {
 }
 
 async function loadDashboard() {
-  const data = await api("/dashboard");
+  const data = await api(`/dashboard?${localDayQuery()}`);
   renderDashboard(data);
 }
 
 async function loadMeals() {
-  const meals = await api("/meals");
+  const meals = await api(`/meals?${localDayQuery()}`);
   fillList(document.querySelector("#meal-list"), meals, "Todavía no hay comidas registradas.", mealRow);
 }
 
@@ -332,6 +340,88 @@ async function loadProfile() {
   form.elements.height_cm.value = profile.height_cm || "";
 }
 
+function formatDateTime(value) {
+  if (!value) return "Sin registros";
+  return new Date(value).toLocaleString("es-MX", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+async function loadAdminData() {
+  const data = await api("/admin/users");
+  const usersTable = document.querySelector("#admin-users");
+  const usersEmpty = document.querySelector("#admin-users-empty");
+  usersTable.replaceChildren();
+  usersEmpty.hidden = data.users.length > 0;
+  data.users.forEach((user) => {
+    const row = document.createElement("tr");
+    [
+      user.username,
+      formatDateTime(user.registered_at),
+      formatDateTime(user.last_login_at),
+      formatNumber(user.login_count),
+    ].forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    });
+    usersTable.append(row);
+  });
+
+  const logins = data.logins.map((entry) => {
+    const row = makeElement("div", "list-row");
+    row.append(makeElement("span", "item-avatar", "↗"));
+    const info = makeElement("span", "item-info");
+    info.append(makeElement("strong", "", entry.username));
+    info.append(makeElement("small", "", formatDateTime(entry.occurred_at)));
+    row.append(info);
+    return row;
+  });
+  fillList(
+    document.querySelector("#admin-logins"),
+    logins,
+    "Aún no hay inicios de sesión registrados.",
+    (row) => row,
+  );
+}
+
+function setAuthMode(register) {
+  document.querySelector("#login-form").hidden = register;
+  document.querySelector("#register-form").hidden = !register;
+  document.querySelector("#show-register").hidden = register;
+  document.querySelector("#show-login").hidden = !register;
+  document.querySelector("#auth-title").textContent = register
+    ? "Crea tu cuenta de NutrIA"
+    : "Qué bueno tenerte aquí";
+  document.querySelector("#auth-error").hidden = true;
+}
+
+function showAuthError(message) {
+  const error = document.querySelector("#auth-error");
+  error.textContent = message;
+  error.hidden = false;
+}
+
+async function enterApp(user) {
+  currentUser = user;
+  document.querySelector("#auth-screen").hidden = true;
+  document.querySelector(".app-shell").hidden = false;
+  document.querySelector("#admin-nav-link").hidden = user.role !== "admin";
+  if (user.role !== "admin") {
+    document.querySelector("#admin-users").replaceChildren();
+    document.querySelector("#admin-logins").replaceChildren();
+  }
+  setView("dashboard");
+  setTodayDate();
+  try {
+    await Promise.all([loadDashboard(), loadMeals(), loadPantry(), loadProfile()]);
+    if (user.role === "admin") await loadAdminData();
+  } catch (error) {
+    showMessage(`No se pudo cargar NutrIA: ${error.message}`);
+  }
+}
+
 function setTodayDate() {
   const now = new Date();
   document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("es-MX", {
@@ -344,6 +434,55 @@ function setTodayDate() {
 
 document.querySelectorAll("[data-view-link]").forEach((link) => {
   link.addEventListener("click", () => setView(link.dataset.viewLink));
+});
+
+document.querySelector("#show-register").addEventListener("click", () => setAuthMode(true));
+document.querySelector("#show-login").addEventListener("click", () => setAuthMode(false));
+
+async function submitAuthForm(event, path) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submitButton = form.querySelector('button[type="submit"]');
+  const data = new FormData(form);
+  submitButton.disabled = true;
+  try {
+    const user = await api(path, {
+      method: "POST",
+      body: JSON.stringify({
+        username: data.get("username"),
+        password: data.get("password"),
+      }),
+    });
+    form.reset();
+    await enterApp(user);
+  } catch (error) {
+    showAuthError(error.message);
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+document.querySelector("#login-form").addEventListener("submit", (event) => {
+  void submitAuthForm(event, "/auth/login");
+});
+
+document.querySelector("#register-form").addEventListener("submit", (event) => {
+  void submitAuthForm(event, "/auth/register");
+});
+
+document.querySelector("#logout-button").addEventListener("click", async () => {
+  try {
+    await api("/auth/logout", { method: "POST" });
+    currentUser = null;
+    document.querySelector(".app-shell").hidden = true;
+    document.querySelector("#auth-screen").hidden = false;
+    document.querySelector("#admin-nav-link").hidden = true;
+    document.querySelector("#admin-users").replaceChildren();
+    document.querySelector("#admin-logins").replaceChildren();
+    setAuthMode(false);
+  } catch (error) {
+    showMessage(error.message);
+  }
 });
 
 document.querySelector("#meal-form").addEventListener("submit", async (event) => {
@@ -488,7 +627,7 @@ document.querySelector("#advice-button").addEventListener("click", async (event)
   button.disabled = true;
   button.textContent = "Preparando tus ideas…";
   try {
-    const result = await api("/advice", { method: "POST" });
+    const result = await api(`/advice?${localDayQuery()}`, { method: "POST" });
     document.querySelector("#advice-text").textContent = result.advice;
     document.querySelector("#advice-result").hidden = false;
   } catch (error) {
@@ -500,10 +639,10 @@ document.querySelector("#advice-button").addEventListener("click", async (event)
 });
 
 (async function initializeApp() {
-  setTodayDate();
   try {
-    await Promise.all([loadDashboard(), loadMeals(), loadPantry(), loadProfile()]);
+    const user = await api("/auth/me");
+    await enterApp(user);
   } catch (error) {
-    showMessage(`No se pudo cargar NutrIA: ${error.message}`);
+    if (error.status !== 401) showAuthError(`No se pudo conectar con NutrIA: ${error.message}`);
   }
 })();

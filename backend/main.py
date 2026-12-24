@@ -1,18 +1,46 @@
+import hashlib
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import errors
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from .database import get_connection, init_db
+from . import database
+from .auth import (
+    SESSION_COOKIE,
+    create_session,
+    ensure_admin,
+    get_current_user,
+    hash_password,
+    record_account_event,
+    require_admin,
+    set_session_cookie,
+    verify_password,
+)
+from .models import (
+    AccountEvent,
+    FoodInventory,
+    MealEntry,
+    Profile,
+    User,
+    UserSession,
+    WeightLog,
+    utc_now,
+)
 from .schemas import (
+    AccountCredentials,
+    AdminUsersResponse,
+    AuthResponse,
     MealCreate,
     MealResponse,
     PantryCreate,
@@ -42,30 +70,71 @@ BMI_CATEGORIES = (
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()
+    database.init_db()
+    if database.SessionLocal is None:
+        raise RuntimeError("La base de datos no pudo inicializarse.")
+    with database.SessionLocal() as db:
+        admin = ensure_admin(db)
+    if admin is not None:
+        database.migrate_legacy_data_for_admin(admin)
     yield
 
 
 app = FastAPI(
     title="NutrIA API",
     description="API para registrar comidas, despensa y progreso nutricional.",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
 
-def row_to_dict(row: Any) -> dict[str, Any]:
-    return dict(row)
+def get_profile(db: Session, user_id: int) -> Profile:
+    profile = db.scalar(select(Profile).where(Profile.user_id == user_id))
+    if profile is None:
+        profile = Profile(user_id=user_id)
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+    return profile
 
 
-def get_profile() -> dict[str, Any]:
-    with get_connection() as connection:
-        row = connection.execute(
-            "SELECT name, height_cm FROM user_profile WHERE id = 1"
-        ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=500, detail="No se pudo cargar el perfil.")
-    return row_to_dict(row)
+def serialize_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def serialize_meal(meal: MealEntry) -> dict[str, Any]:
+    return {
+        "id": meal.id,
+        "fdc_id": meal.fdc_id,
+        "data_source": meal.data_source,
+        "name": meal.name,
+        "calories": meal.calories,
+        "protein_g": meal.protein_g,
+        "carbs_g": meal.carbs_g,
+        "fat_g": meal.fat_g,
+        "portion_grams": meal.portion_grams,
+        "eaten_at": serialize_datetime(meal.eaten_at),
+    }
+
+
+def serialize_pantry_item(item: FoodInventory) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "quantity_grams": item.quantity_grams,
+        "added_at": serialize_datetime(item.added_at),
+    }
+
+
+def get_day_bounds(
+    day: date, utc_offset_minutes: int = 0
+) -> tuple[datetime, datetime]:
+    start = datetime.combine(day, time.min, tzinfo=timezone.utc) + timedelta(
+        minutes=utc_offset_minutes
+    )
+    return start, start + timedelta(days=1)
 
 
 def get_bmi_category(bmi: float) -> str:
@@ -188,44 +257,273 @@ def get_food_data_api_key() -> str:
     return api_key
 
 
+def build_dashboard(
+    db: Session, user: User, day: date, utc_offset_minutes: int
+) -> dict[str, Any]:
+    profile = get_profile(db, user.id)
+    day_start, day_end = get_day_bounds(day, utc_offset_minutes)
+    thirty_days_ago = day - timedelta(days=30)
+
+    latest_weight = db.scalar(
+        select(WeightLog)
+        .where(WeightLog.user_id == user.id)
+        .order_by(WeightLog.logged_at.desc(), WeightLog.id.desc())
+        .limit(1)
+    )
+    trend = list(
+        db.scalars(
+            select(WeightLog)
+            .where(
+                WeightLog.user_id == user.id,
+                WeightLog.logged_at >= thirty_days_ago,
+            )
+            .order_by(WeightLog.logged_at.asc(), WeightLog.id.asc())
+        )
+    )
+    nutrition = db.execute(
+        select(
+            func.coalesce(func.sum(MealEntry.calories), 0).label("calories"),
+            func.coalesce(func.sum(MealEntry.protein_g), 0).label("protein_g"),
+            func.coalesce(func.sum(MealEntry.carbs_g), 0).label("carbs_g"),
+            func.coalesce(func.sum(MealEntry.fat_g), 0).label("fat_g"),
+            func.count(MealEntry.id).label("meal_count"),
+        ).where(
+            MealEntry.user_id == user.id,
+            MealEntry.eaten_at >= day_start,
+            MealEntry.eaten_at < day_end,
+        )
+    ).mappings().one()
+    meals = list(
+        db.scalars(
+            select(MealEntry)
+            .where(
+                MealEntry.user_id == user.id,
+                MealEntry.eaten_at >= day_start,
+                MealEntry.eaten_at < day_end,
+            )
+            .order_by(MealEntry.eaten_at.desc(), MealEntry.id.desc())
+            .limit(5)
+        )
+    )
+    pantry = list(
+        db.scalars(
+            select(FoodInventory)
+            .where(FoodInventory.user_id == user.id)
+            .order_by(FoodInventory.added_at.desc(), FoodInventory.id.desc())
+            .limit(5)
+        )
+    )
+    pantry_count = db.scalar(
+        select(func.count(FoodInventory.id)).where(FoodInventory.user_id == user.id)
+    )
+
+    weight = (
+        {"weight_kg": latest_weight.weight_kg, "logged_at": latest_weight.logged_at}
+        if latest_weight
+        else None
+    )
+    bmi = None
+    if weight and profile.height_cm:
+        height_m = profile.height_cm / 100
+        bmi = round(weight["weight_kg"] / (height_m * height_m), 1)
+
+    weight_change = None
+    if len(trend) >= 2:
+        weight_change = round(trend[-1].weight_kg - trend[0].weight_kg, 1)
+
+    return {
+        "profile": {"name": profile.name, "height_cm": profile.height_cm},
+        "weight": weight,
+        "bmi": bmi,
+        "bmi_category": get_bmi_category(bmi) if bmi is not None else None,
+        "weight_change_30d": weight_change,
+        "nutrition_today": dict(nutrition),
+        "recent_meals": [serialize_meal(meal) for meal in meals],
+        "pantry_preview": [serialize_pantry_item(item) for item in pantry],
+        "pantry_count": pantry_count or 0,
+    }
+
+
 @app.get("/api/health")
 def health_check() -> dict[str, str]:
+    try:
+        if database.SessionLocal is None:
+            raise RuntimeError("La base de datos no se ha inicializado.")
+        with database.SessionLocal() as db:
+            db.execute(select(1))
+    except SQLAlchemyError as exc:
+        logger.exception("Database health check failed")
+        raise HTTPException(
+            status_code=503, detail="La base de datos no está disponible."
+        ) from exc
     return {"status": "ok"}
 
 
+@app.post(
+    "/api/auth/register",
+    response_model=AuthResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register(
+    payload: AccountCredentials,
+    response: Response,
+    db: Session = Depends(database.get_db),
+) -> dict[str, str]:
+    if db.scalar(select(User.id).where(User.username == payload.username)) is not None:
+        raise HTTPException(status_code=409, detail="Ese nombre de usuario no está disponible.")
+
+    user = User(username=payload.username, password_hash=hash_password(payload.password))
+    db.add(user)
+    try:
+        db.flush()
+        db.add(Profile(user_id=user.id, name=payload.username))
+        record_account_event(db, user, "registered")
+        token = create_session(db, user)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Ese nombre de usuario no está disponible."
+        ) from exc
+    set_session_cookie(response, token)
+    return {"username": user.username, "role": user.role}
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login(
+    payload: AccountCredentials,
+    response: Response,
+    db: Session = Depends(database.get_db),
+) -> dict[str, str]:
+    user = db.scalar(select(User).where(User.username == payload.username))
+    if user is None or not verify_password(user.password_hash, payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El nombre de usuario o la contraseña no son correctos.",
+        )
+
+    user.last_login_at = utc_now()
+    record_account_event(db, user, "login")
+    token = create_session(db, user)
+    db.commit()
+    set_session_cookie(response, token)
+    return {"username": user.username, "role": user.role}
+
+
+@app.get("/api/auth/me", response_model=AuthResponse)
+def read_session(user: User = Depends(get_current_user)) -> dict[str, str]:
+    return {"username": user.username, "role": user.role}
+
+
+@app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> Response:
+    token = request.cookies[SESSION_COOKIE]
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    user_session = db.scalar(
+        select(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.token_hash == token_hash,
+            UserSession.revoked_at.is_(None),
+        )
+    )
+    if user_session is not None:
+        user_session.revoked_at = utc_now()
+        db.commit()
+    response.delete_cookie(SESSION_COOKIE, path="/", samesite="strict")
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@app.get("/api/admin/users", response_model=AdminUsersResponse)
+def list_registered_users(
+    _: User = Depends(require_admin),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
+    login_counts = (
+        select(
+            AccountEvent.user_id.label("user_id"),
+            func.count(AccountEvent.id).label("login_count"),
+        )
+        .where(AccountEvent.event_type == "login")
+        .group_by(AccountEvent.user_id)
+        .subquery()
+    )
+    user_rows = db.execute(
+        select(User, func.coalesce(login_counts.c.login_count, 0))
+        .outerjoin(login_counts, login_counts.c.user_id == User.id)
+        .order_by(User.created_at.desc(), User.id.desc())
+    ).all()
+    login_rows = db.execute(
+        select(User.username, AccountEvent.occurred_at)
+        .join(AccountEvent, AccountEvent.user_id == User.id)
+        .where(AccountEvent.event_type == "login")
+        .order_by(AccountEvent.occurred_at.desc(), AccountEvent.id.desc())
+        .limit(100)
+    ).all()
+    return {
+        "users": [
+            {
+                "username": user.username,
+                "registered_at": serialize_datetime(user.created_at),
+                "last_login_at": (
+                    serialize_datetime(user.last_login_at)
+                    if user.last_login_at
+                    else None
+                ),
+                "login_count": login_count,
+            }
+            for user, login_count in user_rows
+        ],
+        "logins": [
+            {"username": username, "occurred_at": serialize_datetime(occurred_at)}
+            for username, occurred_at in login_rows
+        ],
+    }
+
+
 @app.get("/api/profile", response_model=ProfileResponse)
-def read_profile() -> dict[str, Any]:
-    return get_profile()
+def read_profile(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
+    profile = get_profile(db, user.id)
+    return {"name": profile.name, "height_cm": profile.height_cm}
 
 
 @app.put("/api/profile", response_model=ProfileResponse)
-def update_profile(payload: ProfileUpdate) -> dict[str, Any]:
-    with get_connection() as connection:
-        connection.execute(
-            """
-            UPDATE user_profile
-            SET name = ?, height_cm = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = 1
-            """,
-            (payload.name.strip(), payload.height_cm),
-        )
-    return get_profile()
+def update_profile(
+    payload: ProfileUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
+    profile = get_profile(db, user.id)
+    profile.name = payload.name.strip()
+    profile.height_cm = payload.height_cm
+    db.commit()
+    return {"name": profile.name, "height_cm": profile.height_cm}
 
 
 @app.get("/api/weights", response_model=list[WeightResponse])
-def list_weights(days: int = Query(default=90, ge=1, le=3650)) -> list[dict[str, Any]]:
-    since = (date.today() - timedelta(days=days)).isoformat()
-    with get_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, weight_kg, logged_at
-            FROM weight_logs
-            WHERE logged_at >= ?
-            ORDER BY logged_at ASC, id ASC
-            """,
-            (since,),
-        ).fetchall()
-    return [row_to_dict(row) for row in rows]
+def list_weights(
+    days: int = Query(default=90, ge=1, le=3650),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> list[dict[str, Any]]:
+    since = date.today() - timedelta(days=days)
+    rows = db.scalars(
+        select(WeightLog)
+        .where(WeightLog.user_id == user.id, WeightLog.logged_at >= since)
+        .order_by(WeightLog.logged_at.asc(), WeightLog.id.asc())
+    )
+    return [
+        {"id": row.id, "weight_kg": row.weight_kg, "logged_at": row.logged_at}
+        for row in rows
+    ]
 
 
 @app.post(
@@ -233,30 +531,37 @@ def list_weights(days: int = Query(default=90, ge=1, le=3650)) -> list[dict[str,
     response_model=WeightResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_weight(payload: WeightCreate) -> dict[str, Any]:
-    with get_connection() as connection:
-        cursor = connection.execute(
-            "INSERT INTO weight_logs (weight_kg, logged_at) VALUES (?, ?)",
-            (payload.weight_kg, payload.logged_at.isoformat()),
-        )
-        row = connection.execute(
-            "SELECT id, weight_kg, logged_at FROM weight_logs WHERE id = ?",
-            (cursor.lastrowid,),
-        ).fetchone()
-    return row_to_dict(row)
+def create_weight(
+    payload: WeightCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
+    weight = WeightLog(
+        user_id=user.id,
+        weight_kg=payload.weight_kg,
+        logged_at=payload.logged_at,
+    )
+    db.add(weight)
+    db.commit()
+    db.refresh(weight)
+    return {
+        "id": weight.id,
+        "weight_kg": weight.weight_kg,
+        "logged_at": weight.logged_at,
+    }
 
 
 @app.get("/api/pantry", response_model=list[PantryResponse])
-def list_pantry() -> list[dict[str, Any]]:
-    with get_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, name, quantity_grams, added_at
-            FROM food_inventory
-            ORDER BY added_at DESC, id DESC
-            """
-        ).fetchall()
-    return [row_to_dict(row) for row in rows]
+def list_pantry(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> list[dict[str, Any]]:
+    items = db.scalars(
+        select(FoodInventory)
+        .where(FoodInventory.user_id == user.id)
+        .order_by(FoodInventory.added_at.desc(), FoodInventory.id.desc())
+    )
+    return [serialize_pantry_item(item) for item in items]
 
 
 @app.post(
@@ -264,36 +569,47 @@ def list_pantry() -> list[dict[str, Any]]:
     response_model=PantryResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_pantry_item(payload: PantryCreate) -> dict[str, Any]:
+def create_pantry_item(
+    payload: PantryCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
     quantity_grams = payload.quantity * (1000 if payload.unit == "kg" else 1)
-    with get_connection() as connection:
-        cursor = connection.execute(
-            "INSERT INTO food_inventory (name, quantity_grams) VALUES (?, ?)",
-            (payload.name.strip(), quantity_grams),
-        )
-        row = connection.execute(
-            """
-            SELECT id, name, quantity_grams, added_at
-            FROM food_inventory WHERE id = ?
-            """,
-            (cursor.lastrowid,),
-        ).fetchone()
-    return row_to_dict(row)
+    item = FoodInventory(
+        user_id=user.id,
+        name=payload.name.strip(),
+        quantity_grams=quantity_grams,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return serialize_pantry_item(item)
 
 
 @app.delete("/api/pantry/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_pantry_item(item_id: int) -> Response:
-    with get_connection() as connection:
-        cursor = connection.execute(
-            "DELETE FROM food_inventory WHERE id = ?", (item_id,)
+def delete_pantry_item(
+    item_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> Response:
+    item = db.scalar(
+        select(FoodInventory).where(
+            FoodInventory.id == item_id,
+            FoodInventory.user_id == user.id,
         )
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="No se encontró el alimento.")
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="No se encontró el alimento.")
+    db.delete(item)
+    db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/api/foods/search")
-def search_foods(q: str = Query(min_length=2, max_length=100)) -> dict[str, Any]:
+def search_foods(
+    q: str = Query(min_length=2, max_length=100),
+    _: User = Depends(get_current_user),
+) -> dict[str, Any]:
     query = q.strip()
     if len(query) < 2:
         raise HTTPException(
@@ -339,18 +655,23 @@ def search_foods(q: str = Query(min_length=2, max_length=100)) -> dict[str, Any]
 
 
 @app.get("/api/meals", response_model=list[MealResponse])
-def list_meals(day: date = Query(default_factory=date.today)) -> list[dict[str, Any]]:
-    with get_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, fdc_id, data_source, name, calories, protein_g, carbs_g, fat_g, portion_grams, eaten_at
-            FROM meal_entries
-            WHERE date(eaten_at) = ?
-            ORDER BY eaten_at DESC, id DESC
-            """,
-            (day.isoformat(),),
-        ).fetchall()
-    return [row_to_dict(row) for row in rows]
+def list_meals(
+    day: date = Query(default_factory=date.today),
+    utc_offset_minutes: int = Query(default=0, ge=-840, le=840),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> list[dict[str, Any]]:
+    day_start, day_end = get_day_bounds(day, utc_offset_minutes)
+    meals = db.scalars(
+        select(MealEntry)
+        .where(
+            MealEntry.user_id == user.id,
+            MealEntry.eaten_at >= day_start,
+            MealEntry.eaten_at < day_end,
+        )
+        .order_by(MealEntry.eaten_at.desc(), MealEntry.id.desc())
+    )
+    return [serialize_meal(meal) for meal in meals]
 
 
 @app.post(
@@ -358,7 +679,11 @@ def list_meals(day: date = Query(default_factory=date.today)) -> list[dict[str, 
     response_model=MealResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_meal(payload: MealCreate) -> dict[str, Any]:
+def create_meal(
+    payload: MealCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
     detail = request_food_data(
         f"/food/{payload.fdc_id}", get_food_data_api_key()
     )
@@ -373,113 +698,40 @@ def create_meal(payload: MealCreate) -> dict[str, Any]:
     brand_owner = detail.get("brandOwner")
     if brand_owner:
         name = f"{name} · {brand_owner}"
-    eaten_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    with get_connection() as connection:
-        cursor = connection.execute(
-            """
-            INSERT INTO meal_entries
-                (fdc_id, data_source, name, calories, protein_g, carbs_g, fat_g, portion_grams, eaten_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.fdc_id,
-                "USDA FoodData Central",
-                name,
-                round(nutrition["calories"] * portion_factor),
-                round(nutrition["protein_g"] * portion_factor, 1),
-                round(nutrition["carbs_g"] * portion_factor, 1),
-                round(nutrition["fat_g"] * portion_factor, 1),
-                payload.portion_grams,
-                eaten_at,
-            ),
-        )
-        row = connection.execute(
-            """
-            SELECT id, fdc_id, data_source, name, calories, protein_g, carbs_g, fat_g, portion_grams, eaten_at
-            FROM meal_entries WHERE id = ?
-            """,
-            (cursor.lastrowid,),
-        ).fetchone()
-    return row_to_dict(row)
+    meal = MealEntry(
+        user_id=user.id,
+        fdc_id=payload.fdc_id,
+        data_source="USDA FoodData Central",
+        name=name,
+        calories=round(nutrition["calories"] * portion_factor),
+        protein_g=round(nutrition["protein_g"] * portion_factor, 1),
+        carbs_g=round(nutrition["carbs_g"] * portion_factor, 1),
+        fat_g=round(nutrition["fat_g"] * portion_factor, 1),
+        portion_grams=payload.portion_grams,
+    )
+    db.add(meal)
+    db.commit()
+    db.refresh(meal)
+    return serialize_meal(meal)
 
 
 @app.get("/api/dashboard")
-def read_dashboard() -> dict[str, Any]:
-    profile = get_profile()
-    today = date.today().isoformat()
-    thirty_days_ago = (date.today() - timedelta(days=30)).isoformat()
-
-    with get_connection() as connection:
-        latest_weight = connection.execute(
-            """
-            SELECT weight_kg, logged_at FROM weight_logs
-            ORDER BY logged_at DESC, id DESC LIMIT 1
-            """
-        ).fetchone()
-        trend = connection.execute(
-            """
-            SELECT weight_kg FROM weight_logs
-            WHERE logged_at >= ?
-            ORDER BY logged_at ASC, id ASC
-            """,
-            (thirty_days_ago,),
-        ).fetchall()
-        totals = connection.execute(
-            """
-            SELECT
-                COALESCE(SUM(calories), 0) AS calories,
-                COALESCE(SUM(protein_g), 0) AS protein_g,
-                COALESCE(SUM(carbs_g), 0) AS carbs_g,
-                COALESCE(SUM(fat_g), 0) AS fat_g,
-                COUNT(*) AS meal_count
-            FROM meal_entries
-            WHERE date(eaten_at) = ?
-            """,
-            (today,),
-        ).fetchone()
-        meals = connection.execute(
-            """
-            SELECT id, data_source, name, calories, protein_g, carbs_g, fat_g, portion_grams, eaten_at
-            FROM meal_entries WHERE date(eaten_at) = ?
-            ORDER BY eaten_at DESC, id DESC LIMIT 5
-            """,
-            (today,),
-        ).fetchall()
-        pantry = connection.execute(
-            """
-            SELECT id, name, quantity_grams, added_at
-            FROM food_inventory ORDER BY added_at DESC, id DESC LIMIT 5
-            """
-        ).fetchall()
-        pantry_count = connection.execute(
-            "SELECT COUNT(*) FROM food_inventory"
-        ).fetchone()[0]
-
-    weight = row_to_dict(latest_weight) if latest_weight else None
-    bmi = None
-    if weight and profile["height_cm"]:
-        height_m = profile["height_cm"] / 100
-        bmi = round(weight["weight_kg"] / (height_m * height_m), 1)
-
-    weight_change = None
-    if len(trend) >= 2:
-        weight_change = round(trend[-1]["weight_kg"] - trend[0]["weight_kg"], 1)
-
-    return {
-        "profile": profile,
-        "weight": weight,
-        "bmi": bmi,
-        "bmi_category": get_bmi_category(bmi) if bmi is not None else None,
-        "weight_change_30d": weight_change,
-        "nutrition_today": row_to_dict(totals),
-        "recent_meals": [row_to_dict(row) for row in meals],
-        "pantry_preview": [row_to_dict(row) for row in pantry],
-        "pantry_count": pantry_count,
-    }
+def read_dashboard(
+    day: date = Query(default_factory=date.today),
+    utc_offset_minutes: int = Query(default=0, ge=-840, le=840),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, Any]:
+    return build_dashboard(db, user, day, utc_offset_minutes)
 
 
 @app.post("/api/advice")
-def generate_advice() -> dict[str, str]:
+def generate_advice(
+    day: date = Query(default_factory=date.today),
+    utc_offset_minutes: int = Query(default=0, ge=-840, le=840),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(database.get_db),
+) -> dict[str, str]:
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise HTTPException(
@@ -487,9 +739,25 @@ def generate_advice() -> dict[str, str]:
             detail="La IA no está configurada. Define GEMINI_API_KEY en el entorno del servidor.",
         )
 
-    dashboard = read_dashboard()
-    inventory = list_pantry()
-    weight_history = list_weights(days=30)
+    dashboard = build_dashboard(db, user, day, utc_offset_minutes)
+    inventory = list(
+        db.scalars(
+            select(FoodInventory)
+            .where(FoodInventory.user_id == user.id)
+            .order_by(FoodInventory.added_at.desc())
+            .limit(25)
+        )
+    )
+    weight_history = list(
+        db.scalars(
+            select(WeightLog)
+            .where(
+                WeightLog.user_id == user.id,
+                WeightLog.logged_at >= date.today() - timedelta(days=30),
+            )
+            .order_by(WeightLog.logged_at.asc(), WeightLog.id.asc())
+        )
+    )
     prompt = f"""
 Eres el asistente de hábitos de NutrIA. Responde en español, con tono amable,
 práctico y sin juicios. Usa viñetas breves y ofrece como máximo 3 sugerencias.
@@ -501,9 +769,15 @@ Datos proporcionados voluntariamente por el usuario:
 - Estatura: {dashboard["profile"]["height_cm"]} cm
 - Último peso: {dashboard["weight"]}
 - IMC calculado: {dashboard["bmi"]} ({dashboard["bmi_category"]})
-- Historial de peso del último mes: {weight_history}
+- Historial de peso del último mes: {[
+        {"weight_kg": entry.weight_kg, "logged_at": entry.logged_at.isoformat()}
+        for entry in weight_history
+    ]}
 - Resumen nutricional de hoy: {dashboard["nutrition_today"]}
-- Alimentos en despensa (gramos): {inventory[:25]}
+- Alimentos en despensa (gramos): {[
+        {"name": item.name, "quantity_grams": item.quantity_grams}
+        for item in inventory
+    ]}
 
 Incluye una observación sobre el progreso solo si los datos lo permiten.
 """

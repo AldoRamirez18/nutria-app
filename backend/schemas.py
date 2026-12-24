@@ -1,7 +1,43 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class AccountCredentials(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=32,
+        pattern=r"^[a-zA-Z0-9_.-]+$",
+    )
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class AuthResponse(BaseModel):
+    username: str
+    role: Literal["user", "admin"]
+
+
+class AdminUserResponse(BaseModel):
+    username: str
+    registered_at: str
+    last_login_at: str | None
+    login_count: int
+
+
+class AdminLoginEventResponse(BaseModel):
+    username: str
+    occurred_at: str
+
+
+class AdminUsersResponse(BaseModel):
+    users: list[AdminUserResponse]
+    logins: list[AdminLoginEventResponse]
 
 
 class ProfileUpdate(BaseModel):

@@ -782,7 +782,7 @@ Datos proporcionados voluntariamente por el usuario:
 Incluye una observación sobre el progreso solo si los datos lo permiten.
 """
     client = genai.Client(api_key=api_key)
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     try:
         result = client.models.generate_content(model=model, contents=prompt)
     except errors.APIError as exc:

@@ -85,6 +85,7 @@ de sesión se marca `Secure` automáticamente.
 Solicita la clave gratuita de USDA en
 [FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html). Para activar
 los consejos, agrega `GEMINI_API_KEY` y opcionalmente `GEMINI_MODEL`.
+El modelo predeterminado es `gemini-3.5-flash-lite`.
 
 ## Funciones y API
 

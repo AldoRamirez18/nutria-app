@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f8f3">
+    <meta name="description" content="NutrIA te ayuda a registrar tus comidas y acompañar tus hábitos de bienestar.">
+    <title>NutrIA | Tu bienestar, a tu ritmo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Navegación principal">
+        <a class="brand" href="#" data-view-link="dashboard" aria-label="NutrIA, inicio">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <span>Nutr<span>IA</span></span>
+        </a>
+        <p class="sidebar-label">TU ESPACIO</p>
+        <nav class="main-nav">
+          <button class="nav-link active" type="button" data-view-link="dashboard">
+            <span class="nav-icon" aria-hidden="true">◫</span><span>Resumen</span>
+          </button>
+          <button class="nav-link" type="button" data-view-link="meals">
+            <span class="nav-icon" aria-hidden="true">♧</span><span>Mis comidas</span>
+          </button>
+          <button class="nav-link" type="button" data-view-link="pantry">
+            <span class="nav-icon" aria-hidden="true">▤</span><span>Mi despensa</span>
+          </button>
+          <button class="nav-link" type="button" data-view-link="progress">
+            <span class="nav-icon" aria-hidden="true">⌁</span><span>Mi progreso</span>
+          </button>
+          <button class="nav-link" type="button" data-view-link="advice">
+            <span class="nav-icon" aria-hidden="true">✳</span><span>Consejos IA</span>
+            <span class="nav-badge">IA</span>
+          </button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="privacy-note">
+            <span class="privacy-icon" aria-hidden="true">♡</span>
+            <p>Pequeños pasos, hábitos que duran.</p>
+          </div>
+          <div class="sidebar-profile">
+            <span class="avatar" aria-hidden="true">N</span>
+            <span><strong id="sidebar-name">Mi perfil</strong><small>Tu espacio personal</small></span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="mobile-brand">
+            <span class="brand-mark" aria-hidden="true">N</span>
+            <span>Nutr<span>IA</span></span>
+          </div>
+          <p id="today-label" class="today-label"></p>
+          <button class="top-profile" type="button" data-view-link="progress">
+            <span class="avatar avatar-small" aria-hidden="true">N</span>
+            <span id="top-name">Mi perfil</span>
+            <span class="chevron" aria-hidden="true">⌄</span>
+          </button>
+        </header>
+
+        <div id="app-message" class="app-message" role="status" aria-live="polite"></div>
+
+        <section class="page-view active" id="view-dashboard" aria-labelledby="dashboard-title">
+          <div class="welcome-row">
+            <div>
+              <p class="eyebrow">TU RESUMEN DE HOY</p>
+              <h1 id="dashboard-title">Hola, <span id="welcome-name">bienvenido</span> <span aria-hidden="true">✳</span></h1>
+              <p class="page-subtitle">Un día a la vez. Cada elección cuenta.</p>
+            </div>
+            <button class="button button-primary" type="button" data-view-link="meals">
+              <span aria-hidden="true">＋</span> Registrar comida
+            </button>
+          </div>
+
+          <div class="metric-grid">
+            <article class="metric-card metric-card-green">
+              <div class="metric-icon" aria-hidden="true">↗</div>
+              <p class="metric-label">Peso actual</p>
+              <p class="metric-value" id="metric-weight">— <span>kg</span></p>
+              <p class="metric-foot" id="metric-weight-note">Agrega tu primer registro</p>
+            </article>
+            <article class="metric-card">
+              <div class="metric-icon icon-lilac" aria-hidden="true">◉</div>
+              <p class="metric-label">IMC estimado</p>
+              <p class="metric-value" id="metric-bmi">—</p>
+              <p class="metric-foot" id="metric-bmi-note">Completa tu estatura y peso</p>
+            </article>
+            <article class="metric-card">
+              <div class="metric-icon icon-peach" aria-hidden="true">⌁</div>
+              <p class="metric-label">Comidas de hoy</p>
+              <p class="metric-value" id="metric-meals">0</p>
+              <p class="metric-foot">Registradas hoy</p>
+            </article>
+            <article class="metric-card">
+              <div class="metric-icon icon-blue" aria-hidden="true">▤</div>
+              <p class="metric-label">En tu despensa</p>
+              <p class="metric-value" id="metric-pantry">0 <span>alimentos</span></p>
+              <p class="metric-foot">Ingredientes disponibles</p>
+            </article>
+          </div>
+
+          <div class="dashboard-grid">
+            <article class="panel chart-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>Tu progreso</h2>
+                  <p class="muted">Observa tus registros de peso recientes</p>
+                </div>
+                <button class="text-button" type="button" data-view-link="progress">Ver historial <span aria-hidden="true">→</span></button>
+              </div>
+              <div class="chart-summary">
+                <span id="chart-current" class="chart-current">Aún sin registros</span>
+                <span id="chart-change" class="trend-pill">Agrega tu peso</span>
+              </div>
+              <div class="chart-wrap">
+                <svg id="weight-chart" class="weight-chart" viewBox="0 0 700 210" role="img" aria-label="Gráfica de tus registros de peso">
+                  <text x="350" y="105" text-anchor="middle" class="chart-empty">Registra tu peso para ver tu progreso</text>
+                </svg>
+              </div>
+              <div class="chart-legend"><span class="legend-dot"></span> Peso registrado</div>
+            </article>
+
+            <article class="panel nutrition-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>Nutrición de hoy</h2>
+                  <p class="muted">Totales de tus comidas registradas</p>
+                </div>
+                <span class="soft-tag">HOY</span>
+              </div>
+              <div class="calorie-total"><strong id="total-calories">0</strong><span> kcal</span></div>
+              <p class="muted small-copy">Calorías registradas</p>
+              <div class="macro-list">
+                <div class="macro-row">
+                  <div class="macro-label"><span class="macro-dot protein"></span><span>Proteína</span><strong id="total-protein">0 g</strong></div>
+                  <div class="macro-track"><span id="bar-protein" class="macro-fill protein"></span></div>
+                </div>
+                <div class="macro-row">
+                  <div class="macro-label"><span class="macro-dot carbs"></span><span>Carbohidratos</span><strong id="total-carbs">0 g</strong></div>
+                  <div class="macro-track"><span id="bar-carbs" class="macro-fill carbs"></span></div>
+                </div>
+                <div class="macro-row">
+                  <div class="macro-label"><span class="macro-dot fats"></span><span>Grasas</span><strong id="total-fat">0 g</strong></div>
+                  <div class="macro-track"><span id="bar-fat" class="macro-fill fats"></span></div>
+                </div>
+              </div>
+              <p class="disclaimer-inline">Estimaciones basadas en los datos que registras.</p>
+            </article>
+          </div>
+
+          <div class="dashboard-grid lower-grid">
+            <article class="panel">
+              <div class="panel-heading">
+                <div><h2>Comidas recientes</h2><p class="muted">Lo que has registrado hoy</p></div>
+                <button class="text-button" type="button" data-view-link="meals">Ver todas <span aria-hidden="true">→</span></button>
+              </div>
+              <div id="dashboard-meals" class="item-list empty-state">Aún no has registrado comidas hoy.</div>
+            </article>
+            <article class="panel">
+              <div class="panel-heading">
+                <div><h2>En tu despensa</h2><p class="muted">Ingredientes que tienes a mano</p></div>
+                <button class="text-button" type="button" data-view-link="pantry">Ver despensa <span aria-hidden="true">→</span></button>
+              </div>
+              <div id="dashboard-pantry" class="item-list empty-state">Agrega alimentos para tenerlos a mano.</div>
+            </article>
+          </div>
+
+          <article class="ai-banner">
+            <div class="ai-sparkle" aria-hidden="true">✳</div>
+            <div><p class="eyebrow">UN POQUITO DE INSPIRACIÓN</p><h2>¿Te gustaría una idea para hoy?</h2><p>Recibe sugerencias amables usando tus registros y lo que tienes en casa.</p></div>
+            <button class="button button-light" type="button" data-view-link="advice">Explorar consejos <span aria-hidden="true">→</span></button>
+          </article>
+        </section>
+
+        <section class="page-view" id="view-meals" aria-labelledby="meals-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">REGISTRO DIARIO</p><h1 id="meals-title">Mis comidas</h1>
+            <p class="page-subtitle">Busca un alimento y NutrIA calcula los nutrientes de tu porción.</p>
+          </div>
+          <div class="content-grid">
+            <article class="panel form-panel">
+              <div class="panel-heading"><div><h2>Buscar alimento</h2><p class="muted">Busca por nombre y elige la coincidencia correcta.</p></div></div>
+              <form id="food-search-form" class="form-stack search-form">
+                <label>Nombre del alimento<input id="food-query" name="query" required minlength="2" maxlength="100" placeholder="Ej. arroz cocido, manzana"></label>
+                <button id="food-search-button" class="button button-secondary button-full" type="submit"><span aria-hidden="true">⌕</span> Buscar en USDA</button>
+              </form>
+              <div id="food-search-results" class="food-search-results empty-state" aria-live="polite">Escribe el nombre de un alimento para ver coincidencias.</div>
+              <p class="form-note">Tu búsqueda se consulta en USDA FoodData Central. Los resultados dependen del alimento seleccionado.</p>
+            </article>
+            <div class="meal-side-stack">
+              <article class="panel">
+              <div class="panel-heading"><div><h2>Tu porción</h2><p class="muted">Elige un resultado para calcular sus nutrientes.</p></div><span class="soft-tag">ESTIMADO</span></div>
+              <div id="selected-food" class="selected-food empty-state">Primero busca y elige un alimento.</div>
+              <div id="nutrition-preview" class="nutrition-preview" hidden>
+                <p class="preview-caption">Valores de referencia por 100 g</p>
+                <div class="nutrition-grid">
+                  <div><span>Calorías</span><strong id="food-calories-100">—</strong></div>
+                  <div><span>Proteína</span><strong id="food-protein-100">—</strong></div>
+                  <div><span>Carbohidratos</span><strong id="food-carbs-100">—</strong></div>
+                  <div><span>Grasas</span><strong id="food-fat-100">—</strong></div>
+                </div>
+              </div>
+              <form id="meal-form" class="form-stack portion-form">
+                <label>¿Cuántos gramos comiste?<input id="portion-grams" name="portion_grams" type="number" min="1" max="10000" step="1" value="100" required></label>
+                <div id="portion-preview" class="portion-preview" aria-live="polite">Selecciona un alimento para calcular.</div>
+                <button id="save-meal-button" class="button button-primary button-full" type="submit" disabled>Agregar comida de hoy</button>
+              </form>
+              <p class="form-note">La estimación escala los valores USDA por los gramos indicados. Una receta o preparación distinta puede cambiar el resultado.</p>
+              </article>
+              <article class="panel meal-history-panel">
+                <div class="panel-heading"><div><h2>Hoy en tu plato</h2><p class="muted">Tu registro de hoy</p></div><span class="soft-tag">HOY</span></div>
+                <div id="meal-list" class="item-list empty-state">Todavía no hay comidas registradas.</div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section class="page-view" id="view-pantry" aria-labelledby="pantry-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">COCINA CON LO QUE TIENES</p><h1 id="pantry-title">Mi despensa</h1>
+            <p class="page-subtitle">Lleva un inventario sencillo de tus ingredientes disponibles.</p>
+          </div>
+          <div class="content-grid">
+            <article class="panel form-panel">
+              <div class="panel-heading"><div><h2>Agregar ingrediente</h2><p class="muted">La cantidad se guarda en gramos para facilitar los cálculos.</p></div></div>
+              <form id="pantry-form" class="form-stack">
+                <label>Alimento<input name="name" required maxlength="100" placeholder="Ej. Arroz integral"></label>
+                <div class="form-row pantry-quantity">
+                  <label>Cantidad<input name="quantity" type="number" min="0.1" max="100000" step="any" required placeholder="Ej. 500"></label>
+                  <label>Unidad<select name="unit"><option value="g">gramos (g)</option><option value="kg">kilogramos (kg)</option></select></label>
+                </div>
+                <button class="button button-primary button-full" type="submit">Agregar a mi despensa</button>
+              </form>
+            </article>
+            <article class="panel pantry-panel">
+              <div class="panel-heading"><div><h2>Alimentos disponibles</h2><p class="muted">Edita tu inventario cuando quieras.</p></div><span class="soft-tag" id="pantry-count-tag">0 ALIMENTOS</span></div>
+              <div id="pantry-list" class="item-list empty-state">Tu despensa está vacía por ahora.</div>
+            </article>
+          </div>
+        </section>
+
+        <section class="page-view" id="view-progress" aria-labelledby="progress-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">TU CAMINO, A TU MANERA</p><h1 id="progress-title">Mi progreso</h1>
+            <p class="page-subtitle">Registra tus medidas y observa tu evolución con calma.</p>
+          </div>
+          <div class="content-grid progress-grid">
+            <article class="panel form-panel">
+              <div class="panel-heading"><div><h2>Tu perfil</h2><p class="muted">La estatura se usa para calcular tu IMC estimado.</p></div></div>
+              <form id="profile-form" class="form-stack">
+                <label>Cómo te llamamos<input name="name" required maxlength="80" placeholder="Tu nombre"></label>
+                <label>Estatura (cm)<input name="height_cm" type="number" min="1" max="250" step="0.1" required placeholder="Ej. 168"></label>
+                <button class="button button-secondary button-full" type="submit">Guardar perfil</button>
+              </form>
+              <div class="form-divider"></div>
+              <div class="panel-heading"><div><h2>Registrar peso</h2><p class="muted">Elige la fecha en que te pesaste.</p></div></div>
+              <form id="weight-form" class="form-stack">
+                <label>Peso (kg)<input name="weight_kg" type="number" min="1" max="500" step="0.1" required placeholder="Ej. 68.5"></label>
+                <label>Fecha<input name="logged_at" type="date" required></label>
+                <button class="button button-primary button-full" type="submit">Guardar registro</button>
+              </form>
+            </article>
+            <div class="stacked-panels">
+              <article class="panel chart-panel">
+                <div class="panel-heading"><div><h2>Historial de peso</h2><p class="muted">Registros de los últimos 90 días</p></div></div>
+                <div class="chart-wrap progress-chart-wrap">
+                  <svg id="progress-chart" class="weight-chart" viewBox="0 0 700 210" role="img" aria-label="Historial de peso"></svg>
+                </div>
+              </article>
+              <article class="notice-card">
+                <span class="notice-icon" aria-hidden="true">♡</span><div><strong>Una nota sobre el IMC</strong><p>El IMC es una referencia general para adultos y no mide por sí solo la salud. No es un diagnóstico; conversa con un profesional si tienes dudas.</p></div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <section class="page-view" id="view-advice" aria-labelledby="advice-title" hidden>
+          <div class="page-heading">
+            <p class="eyebrow">IDEAS PARA TUS HÁBITOS</p><h1 id="advice-title">Un poco de ayuda, con IA</h1>
+            <p class="page-subtitle">Sugerencias basadas en tu registro de comidas, progreso y despensa.</p>
+          </div>
+          <article class="advice-card">
+            <div class="advice-illustration" aria-hidden="true"><span>✳</span><i>♡</i><b>✦</b></div>
+            <div class="advice-content">
+              <span class="soft-tag">ASISTENTE NUTRIA</span>
+              <h2>Tu progreso no tiene que ser perfecto para contar.</h2>
+              <p>Cuéntanos lo que has registrado y NutrIA preparará algunas ideas sencillas para acompañarte. No necesitas cumplir metas ni seguir una dieta estricta.</p>
+              <p class="privacy-copy"><span aria-hidden="true">ⓘ</span> Al pedir sugerencias, se envían a Google Gemini tu estatura, registros de peso, resumen nutricional del día y nombres/cantidades de alimentos disponibles. No se envía tu nombre.</p>
+              <button id="advice-button" class="button button-primary" type="button"><span aria-hidden="true">✳</span> Obtener mis sugerencias</button>
+            </div>
+          </article>
+          <article id="advice-result" class="panel advice-result" hidden>
+            <div class="panel-heading"><div><h2>Tus ideas de hoy</h2><p class="muted">Tómalas como inspiración, no como reglas.</p></div><span class="advice-sparkle" aria-hidden="true">✳</span></div>
+            <div id="advice-text" class="advice-text"></div>
+            <p class="disclaimer-inline">Información general; no sustituye la orientación de un profesional de salud.</p>
+          </article>
+          <div class="safety-note"><strong>Un recordatorio amable:</strong> NutrIA ofrece ideas generales de bienestar, no diagnósticos ni tratamientos. Las necesidades de cada persona son distintas.</div>
+        </section>
+
+        <footer class="app-footer"><span>NutrIA</span><span>Tu bienestar, a tu ritmo.</span></footer>
+      </main>
+    </div>
+    <script src="/js/app.js" defer></script>
+  </body>
+</html>
